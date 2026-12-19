@@ -66,6 +66,21 @@ object NfcTools {
         .filter { it.tnf == NdefRecord.TNF_MIME_MEDIA && it.toMimeType() == MIME }
         .map { String(it.payload, Charsets.US_ASCII).trim() }
 
+    /**
+     * The message for a list of records: macro triggers first, then the rest, plus an Android app
+     * record so phones without TagMacro are pointed to it. Records not labelled "Run macro" keep
+     * their order exactly, so a copied tag is sent unchanged.
+     */
+    fun messageFor(records: List<PendingRecord>, pkg: String): NdefMessage {
+        val triggers = records.filter { it.label.startsWith("Run macro") }.map { it.record }
+        val others = records.filterNot { it.label.startsWith("Run macro") }.map { it.record }
+        val out = mutableListOf<NdefRecord>()
+        out.addAll(triggers)
+        out.addAll(others)
+        if (triggers.isNotEmpty()) out.add(appRecord(pkg))
+        return NdefMessage(out.toTypedArray())
+    }
+
     fun triggerRecord(token: String): NdefRecord = NdefRecord.createMime(MIME, token.toByteArray(Charsets.US_ASCII))
 
     fun appRecord(pkg: String): NdefRecord = NdefRecord.createApplicationRecord(pkg)

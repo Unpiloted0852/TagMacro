@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Quick Settings tile: a phone with signal waves. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:fillColor="#00000000"
+        android:pathData="M5.5,3 L12.5,3 A1.5,1.5 0 0 1 14,4.5 L14,19.5 A1.5,1.5 0 0 1 12.5,21 L5.5,21 A1.5,1.5 0 0 1 4,19.5 L4,4.5 A1.5,1.5 0 0 1 5.5,3 Z" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M17,9 A4,4 0 0 1 17,15" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M20,6 A8,8 0 0 1 20,18" />
+</vector>

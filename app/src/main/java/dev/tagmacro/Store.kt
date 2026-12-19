@@ -13,6 +13,15 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Store.init(this)
+        // The "Share from phone" tile only makes sense on phones that can act as a tag.
+        runCatching {
+            packageManager.setComponentEnabledSetting(
+                ComponentName(this, ShareTileService::class.java),
+                if (TagShare.isSupported(this)) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP
+            )
+        }
         Waits.rescheduleAll(this) // alarms don't survive a force stop
     }
 }
@@ -31,6 +40,7 @@ object Store {
     private var settings: AppSettings? = null
     private var log: MutableList<LogEntry>? = null
     private var journal: MutableList<JournalEntry>? = null
+    private var shares: MutableList<SavedShare>? = null
     private const val MAX_JOURNAL = 5000
 
     fun init(ctx: Context) {
@@ -255,6 +265,67 @@ object Store {
         sb.toString()
     }
 
+    // ---------- saved items to share ----------
+
+    private fun loadShares(): MutableList<SavedShare> {
+        shares?.let { return it }
+        val list = mutableListOf<SavedShare>()
+        readJson("shares.json")?.let { txt ->
+            runCatching {
+                val arr = JSONArray(txt)
+                for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { list.add(SavedShare.fromJson(it)) }
+            }
+        }
+        shares = list
+        return list
+    }
+
+    private fun persistShares() {
+        writeJson("shares.json", JSONArray().apply { loadShares().forEach { put(it.toJson()) } }.toString(2))
+    }
+
+    /** Copies, in the order shown. */
+    fun shares(): List<SavedShare> = synchronized(lock) { loadShares().map { SavedShare.fromJson(it.toJson()) } }
+
+    fun share(id: String): SavedShare? = synchronized(lock) {
+        loadShares().firstOrNull { it.id == id }?.let { SavedShare.fromJson(it.toJson()) }
+    }
+
+    fun saveShare(s: SavedShare) = synchronized(lock) {
+        val list = loadShares()
+        val copy = SavedShare.fromJson(s.toJson())
+        val i = list.indexOfFirst { it.id == s.id }
+        if (i >= 0) list[i] = copy else list.add(copy)
+        persistShares()
+    }
+
+    fun deleteShare(id: String) = synchronized(lock) {
+        loadShares().removeAll { it.id == id }
+        persistShares()
+    }
+
+    fun moveShare(id: String, delta: Int) = synchronized(lock) {
+        val list = loadShares()
+        val i = list.indexOfFirst { it.id == id }
+        val j = i + delta
+        if (i < 0 || j < 0 || j >= list.size) return@synchronized
+        list.add(j, list.removeAt(i))
+        persistShares()
+    }
+
+    /** Saved items from a backup file, or null if the backup has none (older versions). */
+    fun parseBackupShares(text: String): List<SavedShare>? {
+        val arr = JSONObject(text).optJSONArray("shares") ?: return null
+        val list = mutableListOf<SavedShare>()
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { list.add(SavedShare.fromJson(it)) }
+        return list
+    }
+
+    fun replaceShares(list: List<SavedShare>) = synchronized(lock) {
+        shares = list.map { SavedShare.fromJson(it.toJson()) }.toMutableList()
+        persistShares()
+    }
+
     // ---------- cooldown bookkeeping ----------
 
     private fun prefs() = app.getSharedPreferences("runtime", Context.MODE_PRIVATE)
@@ -274,6 +345,7 @@ object Store {
             put("macros", JSONArray().apply { loadMacros().forEach { put(it.toJson()) } })
             put("settings", settings().toJson())
             put("journal", JSONArray().apply { loadJournal().forEach { put(it.toJson()) } })
+            put("shares", JSONArray().apply { loadShares().forEach { put(it.toJson()) } })
         }.toString(2)
     }
 

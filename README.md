@@ -60,6 +60,13 @@ Android framework and the Kotlin standard library.
   screen is on: the service (`TagEmulator` in `TagShare.kt`) is disabled the rest of the time.
   On Android 15 and later the sharing phone stops looking for tags meanwhile, which makes
   phone-to-phone taps quicker. Hidden on phones without host card emulation.
+- Saved items: keep anything the write list can build, or a copied tag, under a name of your
+  choice. Tap one to share it from the phone (or write it to a tag where sharing isn't
+  supported); the pencil writes it to a tag, adds a home screen shortcut that opens straight
+  into sharing it, loads it into the write list for editing, renames, reorders or deletes it.
+  The "Share from phone" Quick Settings tile opens the list to pick one; it never shares by
+  itself. Saved items are stored in `shares.json` and included in backups, so a backup holds any
+  saved Wi-Fi passwords.
 - Erase, format, and permanently lock (requires typing LOCK).
 - A tag you've just read or written in the app never runs its old macro or the new one: the app
   asks Android (`NfcAdapter.ignore`) not to deliver it again until it has been lifted away for a
@@ -187,6 +194,7 @@ willing friend, run it with the phone unlocked, and read the Log tab.
 | `Runner.kt` | Runs macros: conditions, placeholders, each action |
 | `SignalService.kt` | Accessibility service that operates Signal |
 | `NfcTools.kt` | Reading, writing, copying, erasing, formatting and locking tags |
+| `Saved.kt` | Saved items and the "Share from phone" Quick Settings tile |
 | `TagShare.kt` | "Share from this phone": answers like a read-only tag while sharing |
 | `TriggerActivity.kt` | Invisible screen that receives tag taps and shortcuts |
 | `MainActivity.kt`, `Ui.kt` | The app's screens |

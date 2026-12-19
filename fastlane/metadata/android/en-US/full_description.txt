@@ -34,6 +34,7 @@ Messages can include the time, date, battery level or a map link to where you ar
 <li>Write: links, Wi-Fi networks, contact cards, map locations, phone numbers, SMS, email, text, app launchers</li>
 <li>Copy: read a tag and write the same content to others</li>
 <li>Share from this phone: on phones that support it, your phone acts as a tag that other phones can tap</li>
+<li>Saved items: keep links, contacts, Wi-Fi and more ready to share with one tap, from the app, a home screen shortcut or a Quick Settings tile</li>
 <li>Erase, format and permanently lock tags</li>
 </ul>
 

@@ -90,6 +90,10 @@ class MainActivity : Activity() {
     /** Content read by "Copy a tag", kept until cleared or the app is closed. */
     @Volatile private var captured: CapturedTag? = null
     private var shareDialog: AlertDialog? = null
+    /** The saved item whose records are loaded into the write list for editing, if any. */
+    private var editingShareId: String? = null
+    /** A shortcut or tile asked to share; acted on once the screen is resumed. */
+    private var launchIntent: Intent? = null
     private var nfcDialog: AlertDialog? = null
 
     // NFC reader state. The reader callback runs on a binder thread, hence @Volatile.
@@ -183,6 +187,26 @@ class MainActivity : Activity() {
         setContentView(root)
         setupEdgeToEdge(this, root, ui.isNight)
         render()
+        if (savedInstanceState == null) launchIntent = intent
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        launchIntent = intent
+    }
+
+    /** Home screen shortcut or Quick Settings tile. Runs from onResume: sharing needs a resumed screen. */
+    private fun handleLaunchIntent() {
+        val i = launchIntent ?: return
+        launchIntent = null
+        when (i.action) {
+            ShareIntents.ACTION_SHARE_SAVED -> {
+                val s = i.getStringExtra(ShareIntents.EXTRA_SHARE)?.let { Store.share(it) }
+                if (s == null) toast("That saved item was deleted") else shareSaved(s)
+            }
+            ShareIntents.ACTION_PICK_SHARE -> pickShareDialog()
+        }
     }
 
     override fun onResume() {
@@ -192,6 +216,7 @@ class MainActivity : Activity() {
         Waits.rescheduleAll(this) // picks up exact timing if it was just allowed
         Runner.onRunsChanged = { if (editing == null && (tab == Tab.MACROS || tab == Tab.LOG)) render() }
         render() // refresh permission status after returning from system settings
+        handleLaunchIntent()
     }
 
     override fun onPause() {
@@ -1396,6 +1421,9 @@ class MainActivity : Activity() {
             col.addView(c)
         }
 
+        // Saved
+        col.addView(savedCard())
+
         // Read
         val read = ui.sectionCard("Read a tag", "See what's stored on a tag and which macro it runs.")
         read.addView(ui.iconTextButton("tag", "Scan a tag", primary = true) {
@@ -1427,6 +1455,14 @@ class MainActivity : Activity() {
             "Write a tag",
             "Links, Wi-Fi, contact cards and the rest work on any phone, with no app needed. Writing replaces everything on the tag."
         )
+        val editingShare = editingShareId?.let { Store.share(it) }
+        if (editingShareId != null && editingShare == null) editingShareId = null
+        if (editingShare != null) {
+            write.addView(ui.listRow(
+                "Editing \"${editingShare.name}\"", "Change the records below, then save the changes.",
+                leading = ui.iconBadge("edit", p.primaryContainer, p.onPrimaryContainer, 36), highlight = true
+            ))
+        }
         if (pending.isEmpty()) {
             write.addView(ui.text("Add one or more records, then write them in one go.", 14f).apply {
                 setTextColor(p.subtle)
@@ -1460,6 +1496,7 @@ class MainActivity : Activity() {
                 }),
                 ui.weighted(ui.button("Clear list") {
                     pending.clear()
+                    editingShareId = null
                     render()
                 })
             ).apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) })
@@ -1468,6 +1505,25 @@ class MainActivity : Activity() {
                     shareFromPhone(msg, pending.joinToString { it.label })
                 })
             }
+            if (editingShare != null) {
+                write.addView(ui.iconTextButton("check", "Save changes to \"${editingShare.name}\"") {
+                    editingShare.records = pending.toList()
+                    Store.saveShare(editingShare)
+                    updateShareShortcut(editingShare)
+                    editingShareId = null
+                    pending.clear()
+                    toast("Saved")
+                    render()
+                })
+                write.addView(ui.row(
+                    ui.textButton("Save as a new item") { saveForLater(pending.toList(), "") { editingShareId = null; pending.clear() } },
+                    ui.textButton("Stop editing") { editingShareId = null; pending.clear(); render() }
+                ))
+            } else {
+                write.addView(ui.iconTextButton("heart", "Save for later") { saveForLater(pending.toList(), "") })
+            }
+        } else if (editingShare != null) {
+            write.addView(ui.textButton("Stop editing") { editingShareId = null; render() })
         }
         col.addView(write)
 
@@ -1484,6 +1540,151 @@ class MainActivity : Activity() {
         col.addView(tools)
         col.addView(ui.spacer(16))
         return col
+    }
+
+    // ------------------------------------------------------------------ saved items
+
+    private fun savedCard(): View {
+        val p = ui.p
+        val canShare = TagShare.isSupported(this)
+        val items = Store.shares()
+        val card = ui.sectionCard(
+            "Saved",
+            if (canShare) "Links, contacts, Wi-Fi and more, ready to share from this phone with one tap, or to write to a tag."
+            else "Links, contacts, Wi-Fi and more, ready to write to a tag again."
+        )
+        if (items.isEmpty()) {
+            card.addView(ui.note("Nothing saved yet. Build records under \"Write a tag\" or copy a tag, then tap \"Save for later\"."))
+            return card
+        }
+        items.forEach { s ->
+            card.addView(ui.listRow(
+                s.name, s.summary.take(120),
+                leading = ui.iconBadge(recordIcon(s.records.firstOrNull()?.label ?: ""), p.surfaceVariant, p.primary, 36),
+                trailing = ui.iconButton("edit", "Options for ${s.name}", p.subtle) { savedOptions(s) },
+                onClick = { if (canShare) shareSaved(s) else writeSaved(s) }
+            ))
+        }
+        card.addView(ui.note(
+            if (canShare) "Tap an item to share it. The pencil has more: write to a tag, add to the home screen, edit, rename, reorder or delete." +
+                " The \"Share from phone\" Quick Settings tile opens this list too."
+            else "Tap an item to write it to a tag. The pencil has more: edit, rename, reorder or delete."
+        ))
+        return card
+    }
+
+    private fun shareSaved(s: SavedShare) {
+        if (s.records.isEmpty()) {
+            toast("\"${s.name}\" has nothing in it")
+            return
+        }
+        shareFromPhone(NfcTools.messageFor(s.records, packageName), "${s.name} (${s.summary})")
+    }
+
+    private fun writeSaved(s: SavedShare) {
+        val msg = NfcTools.messageFor(s.records, packageName)
+        startNfc("Hold the tag you want to write \"${s.name}\" to. Everything on it will be replaced.", { tag -> NfcTools.write(tag, msg) })
+    }
+
+    private fun savedOptions(s: SavedShare) {
+        val items = Store.shares()
+        val i = items.indexOfFirst { it.id == s.id }
+        val canShare = TagShare.isSupported(this)
+        val opts = mutableListOf<Pair<String, () -> Unit>>()
+        if (canShare) opts.add("Share from this phone" to { shareSaved(s) })
+        opts.add("Write to a tag" to { writeSaved(s) })
+        if (canShare) opts.add("Add to home screen" to { pinShareShortcut(s) })
+        opts.add("Edit contents" to {
+            pending.clear()
+            pending.addAll(s.records)
+            editingShareId = s.id
+            render()
+            toast("Loaded into \"Write a tag\" below")
+        })
+        opts.add("Rename" to { nameDialog("Rename", s.name) { n -> s.name = n; Store.saveShare(s); updateShareShortcut(s); render() } })
+        if (i > 0) opts.add("Move up" to { Store.moveShare(s.id, -1); render() })
+        if (i >= 0 && i < items.size - 1) opts.add("Move down" to { Store.moveShare(s.id, 1); render() })
+        opts.add("Delete" to {
+            confirm("Delete \"${s.name}\"?", "Its home screen shortcut, if any, will stop working.", "Delete") {
+                Store.deleteShare(s.id)
+                runCatching { getSystemService(ShortcutManager::class.java)?.disableShortcuts(listOf("share-${s.id}"), "Deleted in TagMacro") }
+                if (editingShareId == s.id) editingShareId = null
+                render()
+            }
+        })
+        AlertDialog.Builder(this)
+            .setTitle(s.name)
+            .setItems(opts.map { it.first }.toTypedArray()) { _, which -> opts[which].second() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun nameDialog(title: String, current: String, onName: (String) -> Unit) {
+        val e = ui.edit(current, "Like \"My contact\" or \"Guest Wi-Fi\"")
+        val col = ui.column(20)
+        col.addView(e)
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(col)
+            .setPositiveButton("Save") { _, _ ->
+                val n = e.text.toString().trim()
+                if (n.isEmpty()) toast("Give it a name") else onName(n.take(60))
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun saveForLater(records: List<PendingRecord>, suggested: String, after: () -> Unit = {}) {
+        if (records.isEmpty()) return
+        val guess = suggested.ifBlank { records.first().label.take(40) }
+        nameDialog("Save for later", guess) { n ->
+            Store.saveShare(SavedShare(name = n, records = records))
+            after()
+            toast("Saved as \"$n\"")
+            render()
+            scrollView?.post { scrollView?.smoothScrollTo(0, 0) }
+        }
+    }
+
+    /** Tile: pick a saved item to share right away. */
+    private fun pickShareDialog() {
+        val items = Store.shares()
+        if (tab != Tab.TAGS && editing == null) switchTab(Tab.TAGS)
+        if (items.isEmpty()) {
+            showResult("Nothing saved yet. On the Tags tab, build records under \"Write a tag\" or copy a tag, then tap \"Save for later\".")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Share from this phone")
+            .setItems(items.map { it.name }.toTypedArray()) { _, which -> shareSaved(items[which]) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun shareShortcutFor(s: SavedShare): ShortcutInfo {
+        val intent = Intent(this, MainActivity::class.java)
+            .setAction(ShareIntents.ACTION_SHARE_SAVED)
+            .putExtra(ShareIntents.EXTRA_SHARE, s.id)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        return ShortcutInfo.Builder(this, "share-${s.id}")
+            .setShortLabel(s.name.take(25))
+            .setLongLabel("Share ${s.name}".take(60))
+            .setIcon(Icon.createWithResource(this, applicationInfo.icon))
+            .setIntent(intent)
+            .build()
+    }
+
+    private fun pinShareShortcut(s: SavedShare) {
+        val sm = getSystemService(ShortcutManager::class.java)
+        if (sm == null || !sm.isRequestPinShortcutSupported) {
+            toast("Your home screen app doesn't support pinned shortcuts")
+            return
+        }
+        sm.requestPinShortcut(shareShortcutFor(s), null)
+    }
+
+    private fun updateShareShortcut(s: SavedShare) {
+        runCatching { getSystemService(ShortcutManager::class.java)?.updateShortcuts(listOf(shareShortcutFor(s))) }
     }
 
     private fun copyCard(): View {
@@ -1531,6 +1732,9 @@ class MainActivity : Activity() {
                 shareFromPhone(c.message, c.records.joinToString())
             })
         }
+        card.addView(ui.iconTextButton("heart", "Save for later") {
+            saveForLater(c.message.records.map { PendingRecord(NfcTools.describeRecord(it), it) }, "")
+        })
         card.addView(ui.row(
             ui.textButton("Scan a different tag") { scanOriginal() },
             ui.textButton("Clear") {
@@ -1624,15 +1828,7 @@ class MainActivity : Activity() {
     }
 
     /** Trigger records go first, followed by an app record so Android opens TagMacro for them. */
-    private fun buildPendingMessage(): NdefMessage {
-        val triggers = pending.filter { it.label.startsWith("Run macro") }.map { it.record }
-        val others = pending.filterNot { it.label.startsWith("Run macro") }.map { it.record }
-        val records = mutableListOf<NdefRecord>()
-        records.addAll(triggers)
-        records.addAll(others)
-        if (triggers.isNotEmpty()) records.add(NfcTools.appRecord(packageName))
-        return NdefMessage(records.toTypedArray())
-    }
+    private fun buildPendingMessage(): NdefMessage = NfcTools.messageFor(pending, packageName)
 
     private fun addRecordDialog() {
         val p = ui.p
@@ -2217,7 +2413,7 @@ class MainActivity : Activity() {
         col.addView(trouble)
 
         // ---- Backup
-        val backup = ui.sectionCard("Backup", "Macros, settings and the journal in one file. It includes each macro's tag code, so keep it private. Export before updating or reinstalling.")
+        val backup = ui.sectionCard("Backup", "Macros, settings, the journal and saved items in one file. It includes each macro's tag code and any saved Wi-Fi passwords, so keep it private. Export before updating or reinstalling.")
         backup.addView(ui.row(
             ui.weighted(ui.iconTextButton("write", "Export") {
                 val i = Intent(Intent.ACTION_CREATE_DOCUMENT)
@@ -2306,13 +2502,19 @@ class MainActivity : Activity() {
                     ?: throw IllegalStateException("Couldn't open the file")
                 val (macros, settings) = Store.parseBackup(text)
                 val journalBackup = Store.parseBackupJournal(text)
+                val sharesBackup = Store.parseBackupShares(text)
+                val extras = listOfNotNull(
+                    journalBackup?.let { "journal (${it.size} entries)" },
+                    sharesBackup?.let { "saved items (${it.size})" }
+                )
                 confirm(
                     "Replace everything?",
                     "This replaces all ${Store.macros().size} current macros with the ${macros.size} in the backup, and restores its settings" +
-                        (if (journalBackup != null) " and journal (${journalBackup.size} entries)." else "."),
+                        (if (extras.isNotEmpty()) ", " + extras.joinToString(" and ") + "." else "."),
                     "Replace"
                 ) {
                     Store.replaceAll(macros, settings, journalBackup)
+                    if (sharesBackup != null) Store.replaceShares(sharesBackup)
                     SignalService.instance?.refreshPackageFilter()
                     toast("Imported ${macros.size} macros")
                     render()
