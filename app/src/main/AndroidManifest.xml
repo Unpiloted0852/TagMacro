@@ -43,6 +43,8 @@
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <uses-feature android:name="android.hardware.nfc" android:required="true" />
+    <!-- Optional: "Share from this phone" (the phone acts as a tag). Hidden on phones without it. -->
+    <uses-feature android:name="android.hardware.nfc.hce" android:required="false" />
 
     <!-- Apps this app may look up: launchable apps (for "Open an app"), TTS engines, and Signal. -->
     <queries>
@@ -110,6 +112,24 @@
                 android:name="android.nfc.action.TECH_DISCOVERED"
                 android:resource="@xml/nfc_tech_filter" />
         </activity-alias>
+
+        <!--
+            "Share from this phone": answers like a read-only NFC tag. Disabled by default; the
+            app switches it on only while the share screen is open (see TagShare.kt). Only the
+            NFC system service can bind to it (BIND_NFC_SERVICE).
+        -->
+        <service
+            android:name=".TagEmulator"
+            android:enabled="false"
+            android:exported="true"
+            android:permission="android.permission.BIND_NFC_SERVICE">
+            <intent-filter>
+                <action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.nfc.cardemulation.host_apdu_service"
+                android:resource="@xml/apduservice" />
+        </service>
 
         <receiver android:name=".WaitReceiver" android:exported="false">
             <intent-filter>

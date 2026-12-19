@@ -1,0 +1,1 @@
+Copy a tag: read one tag and write the same content to as many others as you like. Share from this phone: on phones that support it, your phone can act as a tag, so another phone (Android or iPhone) reads a macro trigger, link, Wi-Fi network or anything else just by tapping it.

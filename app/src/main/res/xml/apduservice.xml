@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    "Share from this phone". Answers only to the standard NFC Forum Type 4 tag application, so
+    other phones read this phone as an ordinary tag. The service is switched on only while the
+    share screen is open. Not a payment service.
+-->
+<host-apdu-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/share_service"
+    android:requireDeviceUnlock="false">
+    <aid-group android:category="other" android:description="@string/share_service">
+        <aid-filter android:name="D2760000850101" />
+    </aid-group>
+</host-apdu-service>

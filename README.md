@@ -50,6 +50,16 @@ Android framework and the Kotlin standard library.
 - Map location: "Use my current location", or paste a Google Maps / Apple Maps link or
   "lat, lon". Short share links (maps.app.goo.gl/…) can't be read, because expanding them needs
   the internet; open the link in a browser first and copy the full address.
+- Copy a tag: read one tag, then write the same content to as many others as you like. It
+  copies the NDEF content, not the serial number (ordinary tags' serial numbers can't be
+  changed), so a copy runs TagMacro-written macros but not serial-number ones. Protected or
+  encrypted chips (access badges, transit and bank cards) can't be read, so can't be copied.
+- Share from this phone: the phone acts as a read-only NFC tag (NFC Forum Type 4, via Android's
+  host card emulation) holding a copied tag, the write list, or a macro's trigger. Another phone,
+  Android or iPhone, reads it like any tag. It works only while the share screen is open and the
+  screen is on: the service (`TagEmulator` in `TagShare.kt`) is disabled the rest of the time.
+  On Android 15 and later the sharing phone stops looking for tags meanwhile, which makes
+  phone-to-phone taps quicker. Hidden on phones without host card emulation.
 - Erase, format, and permanently lock (requires typing LOCK).
 - A tag you've just read or written in the app never runs its old macro or the new one: the app
   asks Android (`NfcAdapter.ignore`) not to deliver it again until it has been lifted away for a
@@ -162,6 +172,10 @@ willing friend, run it with the phone unlocked, and read the Log tab.
 - `SignalService.kt`: the only code that reads the screen. It returns immediately unless a
   send job or a one-off capture is active, ignores any window that isn't Signal or WhatsApp, and
   waits rather than acting when another window (such as a system prompt) is in front.
+- `TagShare.kt`: the card-emulation service only the NFC system can bind to
+  (`BIND_NFC_SERVICE`). It's disabled in the manifest, switched on only while the share screen is
+  open, answers only to the standard NDEF tag application (`res/xml/apduservice.xml`), and refuses
+  writes.
 - `Store.kt`: all storage is in the app's private files directory; `allowBackup="false"`.
 - `app/build.gradle.kts`: has no dependencies block, so nothing third-party ships in the app.
 
@@ -172,7 +186,8 @@ willing friend, run it with the phone unlocked, and read the Log tab.
 | `Specs.kt` | Action types, their fields and validation |
 | `Runner.kt` | Runs macros: conditions, placeholders, each action |
 | `SignalService.kt` | Accessibility service that operates Signal |
-| `NfcTools.kt` | Reading, writing, erasing, formatting and locking tags |
+| `NfcTools.kt` | Reading, writing, copying, erasing, formatting and locking tags |
+| `TagShare.kt` | "Share from this phone": answers like a read-only tag while sharing |
 | `TriggerActivity.kt` | Invisible screen that receives tag taps and shortcuts |
 | `MainActivity.kt`, `Ui.kt` | The app's screens |
 

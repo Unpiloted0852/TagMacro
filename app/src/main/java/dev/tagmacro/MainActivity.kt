@@ -87,6 +87,9 @@ class MainActivity : Activity() {
     // Tags tab state
     private val pending = mutableListOf<PendingRecord>()
     private var lastRead = ""
+    /** Content read by "Copy a tag", kept until cleared or the app is closed. */
+    @Volatile private var captured: CapturedTag? = null
+    private var shareDialog: AlertDialog? = null
     private var nfcDialog: AlertDialog? = null
 
     // NFC reader state. The reader callback runs on a binder thread, hence @Volatile.
@@ -195,6 +198,7 @@ class MainActivity : Activity() {
         resumed = false
         Runner.onRunsChanged = null
         cancelNfcPrompt()
+        stopSharing()
         updateReaderMode()
         super.onPause()
     }
@@ -578,6 +582,14 @@ class MainActivity : Activity() {
                     startNfc("Hold the tag you want to use for \"${m.name}\".", { tag -> NfcTools.write(tag, msg) })
                 }.apply { (layoutParams as? LinearLayout.LayoutParams)?.topMargin = ui.dp(12) })
                 trig.addView(ui.note("Saves the macro first. One tag per macro; you can write the same code to several tags."))
+                if (TagShare.isSupported(this)) {
+                    trig.addView(ui.iconTextButton("phone", "Share from this phone") {
+                        if (!saveEditing(false)) return@iconTextButton
+                        val msg = NdefMessage(arrayOf(NfcTools.triggerRecord(m.token), NfcTools.appRecord(packageName)))
+                        shareFromPhone(msg, "the trigger for \"${m.name}\"")
+                    })
+                    trig.addView(ui.note("Another phone with TagMacro and this same macro (for example from a backup) runs it when it taps this phone."))
+                }
                 trig.addView(ui.textButton("Give this macro a new code") {
                     confirm(
                         "Give this macro a new code?",
@@ -1260,7 +1272,8 @@ class MainActivity : Activity() {
      */
     private fun updateReaderMode() {
         val adapter = NfcAdapter.getDefaultAdapter(this) ?: return
-        val want = resumed && adapter.isEnabled &&
+        // Off while sharing: on many phones, looking for tags stops the phone acting as one.
+        val want = resumed && adapter.isEnabled && shareDialog == null &&
             (pendingOp != null || heldUid != null || Store.settings().ignoreTagsWhileOpen)
         if (want && !readerOn) {
             val flags = NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or
@@ -1406,6 +1419,9 @@ class MainActivity : Activity() {
         }
         col.addView(read)
 
+        // Copy
+        col.addView(copyCard())
+
         // Write
         val write = ui.sectionCard(
             "Write a tag",
@@ -1447,6 +1463,11 @@ class MainActivity : Activity() {
                     render()
                 })
             ).apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) })
+            if (TagShare.isSupported(this)) {
+                write.addView(ui.iconTextButton("phone", "Share from this phone") {
+                    shareFromPhone(msg, pending.joinToString { it.label })
+                })
+            }
         }
         col.addView(write)
 
@@ -1465,8 +1486,132 @@ class MainActivity : Activity() {
         return col
     }
 
+    private fun copyCard(): View {
+        val p = ui.p
+        val card = ui.sectionCard(
+            "Copy a tag",
+            "Read one tag, then write the same content to another" +
+                (if (TagShare.isSupported(this)) " or share it from this phone." else ".") +
+                " Copies the content, not the serial number."
+        )
+        val c = captured
+        if (c == null) {
+            card.addView(ui.iconTextButton("copy", "Scan the original", primary = true) { scanOriginal() })
+            card.addView(ui.note("Protected or encrypted chips, such as access badges, transit cards and bank cards, can't be copied."))
+            return card
+        }
+        c.records.forEach { r ->
+            card.addView(ui.listRow(r, null, leading = ui.iconBadge(recordIcon(r), p.surfaceVariant, p.primary, 36)))
+        }
+        card.addView(ui.note("${c.size} bytes, from tag ${NfcTools.prettyUid(c.uid)}."))
+        val tokens = NfcTools.tokensIn(c.message)
+        val macros = Store.macros()
+        val byToken = macros.filter { it.trigger == TriggerType.NFC_TOKEN && it.token in tokens }
+        val byUid = macros.filter { it.trigger == TriggerType.NFC_UID && normaliseUid(it.tagUid) == c.uid }
+        if (byToken.isNotEmpty()) {
+            card.addView(ui.note("Copies will run ${byToken.joinToString { "\"${it.name}\"" }}, just like the original."))
+        }
+        if (byUid.isNotEmpty()) {
+            card.addView(ui.note(
+                "${byUid.joinToString { "\"${it.name}\"" }} ${if (byUid.size == 1) "is" else "are"} matched by the original's " +
+                    "serial number, which a copy doesn't have, so copies won't run ${if (byUid.size == 1) "it" else "them"}. " +
+                    "To run a macro from several tags, switch it to \"A tag written by TagMacro\" and write it to each one."
+            ))
+        }
+        card.addView(ui.iconTextButton("write", "Write the copy to a tag", primary = true) {
+            startNfc("Hold the tag you want to copy onto. Everything on it will be replaced.", { tag ->
+                if (NfcTools.uid(tag) == c.uid) "That's the original tag. Hold a different one."
+                else NfcTools.write(tag, c.message).let {
+                    if (it.startsWith("Written") || it.startsWith("Formatted")) "$it\n\nTo make another copy, tap \"Write the copy\" again." else it
+                }
+            })
+        })
+        if (TagShare.isSupported(this)) {
+            card.addView(ui.iconTextButton("phone", "Share from this phone") {
+                shareFromPhone(c.message, c.records.joinToString())
+            })
+        }
+        card.addView(ui.row(
+            ui.textButton("Scan a different tag") { scanOriginal() },
+            ui.textButton("Clear") {
+                captured = null
+                render()
+            }
+        ))
+        return card
+    }
+
+    private fun scanOriginal() {
+        startNfc("Hold the tag you want to copy.", { tag ->
+            val (copy, msg) = NfcTools.capture(tag)
+            if (copy != null) captured = copy
+            if (copy != null) "" else msg
+        }) { res ->
+            if (res.isEmpty()) render() else showResult(res)
+        }
+    }
+
+    /**
+     * Makes this phone act as a tag holding [msg] while the dialog is open. Other phones read it
+     * as an ordinary tag. See TagShare.kt.
+     */
+    private fun shareFromPhone(msg: NdefMessage, what: String) {
+        val adapter = NfcAdapter.getDefaultAdapter(this)
+        if (adapter == null || !TagShare.isSupported(this)) {
+            toast("This phone can't act as a tag")
+            return
+        }
+        if (!adapter.isEnabled) {
+            AlertDialog.Builder(this)
+                .setTitle("NFC is off")
+                .setMessage("Turn on NFC to share from this phone.")
+                .setPositiveButton("Open NFC settings") { _, _ -> startActivity(Intent(Settings.ACTION_NFC_SETTINGS)) }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+        cancelNfcPrompt()
+        stopSharing()
+        val base = "Hold the back of another phone against the back of this one. Its screen must be on and unlocked." +
+            (if (android.os.Build.VERSION.SDK_INT < 35) " If nothing happens, hold the phones together for a few seconds." else "") +
+            "\n\nSharing: ${what.take(300)}\n\nKeep this screen open. Sharing stops when you close it."
+        var reads = 0
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Sharing from this phone")
+            .setMessage(base)
+            .setPositiveButton("Stop", null)
+            .setOnDismissListener { stopSharing() }
+            .create()
+        shareDialog = dlg
+        updateReaderMode() // must be off before the phone starts acting as a tag
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        TagShare.start(this, msg)
+        TagShare.onRead = {
+            reads++
+            runCatching {
+                @Suppress("DEPRECATION")
+                (getSystemService(VIBRATOR_SERVICE) as? android.os.Vibrator)
+                    ?.vibrate(android.os.VibrationEffect.createOneShot(60, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+            }
+            dlg.setMessage("Read by another phone${if (reads > 1) " ($reads times)" else ""}.\n\n$base")
+        }
+        dlg.show()
+    }
+
+    private fun stopSharing() {
+        val dlg = shareDialog ?: return
+        shareDialog = null
+        TagShare.stop(this)
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        dlg.setOnDismissListener(null)
+        if (dlg.isShowing) dlg.dismiss()
+        updateReaderMode()
+    }
+
     private fun recordIcon(label: String): String = when {
-        label.startsWith("Run macro") -> "bolt"
+        label.startsWith("Run macro") || label.startsWith("TagMacro trigger") -> "bolt"
+        label.startsWith("Opens Android app") -> "play"
+        label.startsWith("text/vcard") -> "card"
         label.startsWith("Wi-Fi") -> "wifi"
         label.startsWith("Link") -> "link"
         label.startsWith("Call") -> "phone"

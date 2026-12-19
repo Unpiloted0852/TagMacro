@@ -11,6 +11,12 @@ import java.nio.charset.Charset
 
 class PendingRecord(val label: String, val record: NdefRecord)
 
+/** What was read from a tag for "Copy a tag": its NDEF message and where it came from. */
+class CapturedTag(val message: NdefMessage, val uid: String) {
+    val size: Int get() = message.byteArrayLength
+    val records: List<String> get() = message.records.map { NfcTools.describeRecord(it) }
+}
+
 /**
  * Tags that were just read, written, erased, formatted or locked inside the app.
  * TriggerActivity won't run anything for them until they've been lifted away, so writing a tag
@@ -227,6 +233,36 @@ object NfcTools {
         val langLen = status and 0x3F
         if (1 + langLen > payload.size) return ""
         return String(payload, 1 + langLen, payload.size - 1 - langLen, charset)
+    }
+
+    /**
+     * Reads a tag's whole NDEF message for copying. Returns the copy, or a reason it can't be
+     * copied. Only NDEF content can be copied: not the serial number, and not protected or
+     * encrypted chips such as access badges, transit cards or bank cards. Does I/O: call off the
+     * main thread.
+     */
+    fun capture(tag: Tag): Pair<CapturedTag?, String> {
+        val uid = uid(tag)
+        val ndef = Ndef.get(tag)
+        if (ndef == null) {
+            return null to if (NdefFormatable.get(tag) != null) "This tag is blank, so there's nothing to copy."
+            else "This tag has no readable content to copy. It may be protected or encrypted, like access " +
+                "badges, transit cards and bank cards. Only ordinary NFC tag content can be copied."
+        }
+        val msg = try {
+            ndef.connect()
+            ndef.ndefMessage ?: ndef.cachedNdefMessage
+        } catch (e: android.nfc.TagLostException) {
+            throw e
+        } catch (e: Exception) {
+            return null to "Couldn't read this tag's content. It may be password-protected."
+        } finally {
+            runCatching { ndef.close() }
+        }
+        if (msg == null || msg.records.all { it.tnf == NdefRecord.TNF_EMPTY }) {
+            return null to "This tag is empty, so there's nothing to copy."
+        }
+        return CapturedTag(msg, uid) to "Copied."
     }
 
     /** Writes a message, formatting the tag first if needed. Does I/O: call off the main thread. */
