@@ -24,9 +24,16 @@ Builds:
     gradle:
       - yes
 
+  - versionName: '1.3'
+    versionCode: 4
+    commit: 9d22d5ffaee895fa0be46a5625b8715be64775cc
+    subdir: app
+    gradle:
+      - yes
+
 AllowedAPKSigningKeys: cd9982dc5cbb52390b91cd019e294acae8884dbb6c7e3f7b782f6fd123ce6aa2
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: '1.2'
-CurrentVersionCode: 3
+CurrentVersion: '1.3'
+CurrentVersionCode: 4
